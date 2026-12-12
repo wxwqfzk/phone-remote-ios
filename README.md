@@ -1,6 +1,6 @@
 # PhoneRemote — iPhone 遥控安卓手机
 
-一个用 Ad Hoc 证书自签名的 iOS App，通过局域网 HTTP 控制 Termux 手机。Bundle ID 固定为 `com.inbb9.wxkn`（与你的描述文件匹配）。
+一个 iOS App，通过局域网 HTTP 控制 Termux 手机。云端只编译**未签名 IPA**，在 iPhone 上用 **LCSign** 配自己的证书签名安装。Bundle ID 默认 `com.inbb9.wxkn`（LCSign 里可改）。
 
 ## App 功能
 
@@ -15,36 +15,30 @@
 Termux 上运行 `~/phone_ctrl.py`（HTTP 服务，端口 8081，Token 鉴权），开机自启脚本 `~/.termux/boot/start-phone-ctrl.sh`。
 iPhone 需与手机在同一 WiFi。
 
-## 生成签名用的 Secrets
+## 签名方式（LCSign）
 
-在 GitHub 仓库 **Settings → Secrets and variables → Actions → New repository secret** 添加 4 个 secret：
+云端**不签名**——`codemagic.yaml` 和 GitHub Actions 都产出未签名 IPA，不含任何证书或描述文件。签名在 iPhone 上用 LCSign 完成：
 
-| Secret 名 | 值 |
-|---|---|
-| `IOS_CERT_BASE64` | p12 证书的 base64（文件见 tools/IOS_CERT_BASE64.txt） |
-| `IOS_CERT_PASSWORD` | `1` |
-| `IOS_PROVISION_BASE64` | 描述文件的 base64（文件见 tools/IOS_PROVISION_BASE64.txt） |
-| `KEYCHAIN_PASSWORD` | 任意随机字符串，例如 `PhoneRemoteKeychain2026` |
+1. 在 iPhone 上安装 LCSign（官网 sign.lc）。
+2. LCSign → 证书页 → 导入你的 **p12 证书**（含密码）+ 对应的 **描述文件**，设为默认。
+3. LCSign → 项目页 → 导入 `PhoneRemote-unsigned.ipa`。
+4. 签名配置：可按需改 App 名称 / Bundle ID；建议开启「移除 Watch 组件」。
+5. 点「签名」→ 导出 IPA → 安装 → 到「设置 → 通用 → VPN与设备管理」信任证书。
 
-base64 已在Windows本地生成好，两个 txt 文件在工作区的 tools/ 目录下，直接全选复制内容粘贴即可。若要自己重新生成：
-
-```bash
-base64 -i "证书文件.p12" -o cert.txt        # macOS
-base64 "证书文件.p12" > cert.txt             # Linux/Git Bash
-```
+> 免费 Apple ID 签名的 App 有 7 天有效期，到期需用 LCSign 重签。证书/描述文件有效期随你的证书而定。
 
 ## 编译
 
-1. 把本目录（`ios-app/`）作为仓库推送到 GitHub（公共仓库也可，证书只在 Secrets 里）。
-2. push 到 `main`/`master`，或在 Actions 页手动点 **Run workflow**。
-3. 构建完成后，在 Actions 运行页底部下载 artifact `PhoneRemote-adhoc`，解压得到 `PhoneRemote.ipa`。
-4. 用 AltStore / Sideloadly / 爱思助手等把 IPA 装到描述文件里那台设备（UDID `00008110-000404C21E07801E`）。
+1. 把本目录（`ios-app/`）作为仓库推送到 GitHub。
+2. **Codemagic（推荐）**：添加仓库后，Start new build 选 workflow `PhoneRemote Unsigned IPA (for LCSign)`，分支 `main`。构建完成下载 artifact。
+3. 或 GitHub Actions：push 到 `main`/`master` 或手动 Run workflow，下载 artifact `PhoneRemote-unsigned`。
+4. 产物是 `PhoneRemote-unsigned.ipa`，按上面 LCSign 流程签名安装。
 
 ## 安全说明
 
-- p12 含私钥，绝不要作为明文文件提交进仓库。
-- workflow 只在 push 和手动触发时运行，不启用 `pull_request_target`，避免外部 PR 窃取 Secrets。
-- 描述文件有效期到 2027-11-05，证书同期；到期需重新生成。
+- 仓库、云端配置里都不含任何证书私钥或描述文件，编译全程无需签名密钥。
+- 证书仅存在于你 iPhone 的 LCSign 里，不上传服务器。
+- workflow 只在 push 和手动触发时运行，不启用 `pull_request_target`。
 
 ## 首次编译可能需要微调
 

@@ -2,13 +2,6 @@ name: PhoneRemote
 options:
   deploymentTarget:
     iOS: "15.0"
-settingGroups:
-  signing:
-    PRODUCT_BUNDLE_IDENTIFIER: com.inbb9.wxkn
-    CODE_SIGN_STYLE: Manual
-    DEVELOPMENT_TEAM: 2RCXC7PL38
-    CODE_SIGN_IDENTITY: "iPhone Distribution"
-    PROVISIONING_PROFILE_SPECIFIER: "00008110-000404C21E07801E_N3YV"
 targets:
   PhoneRemote:
     type: application
@@ -16,7 +9,6 @@ targets:
     bundleId: com.inbb9.wxkn
     deploymentTarget: "15.0"
     settings:
-      groups: [signing]
       PRODUCT_BUNDLE_IDENTIFIER: com.inbb9.wxkn
       PRODUCT_NAME: PhoneRemote
       DISPLAY_NAME: 手机遥控
