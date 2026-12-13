@@ -205,10 +205,13 @@ private struct ActionButton: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             .foregroundColor(filled ? .white : tint)
-            .background(
-                filled ? AnyShapeStyle(tint.gradient) : AnyShapeStyle(Color.clear),
-                in: RoundedRectangle(cornerRadius: 11)
-            )
+            .background {
+                if filled {
+                    RoundedRectangle(cornerRadius: 11).fill(tint)
+                } else {
+                    RoundedRectangle(cornerRadius: 11).fill(Color.clear)
+                }
+            }
             .overlay {
                 if !filled {
                     RoundedRectangle(cornerRadius: 11)
