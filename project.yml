@@ -21,9 +21,7 @@ targets:
       TARGETED_DEVICE_FAMILY: "1,2"
       SUPPORTS_MACCATALYST: false
     sources:
-      - path: PhoneRemote
-        excludes:
-          - "Info.plist"
-          - "Assets.xcassets"
+      - path: PhoneRemote/ContentView.swift
+      - path: PhoneRemote/PhoneRemoteApp.swift
     resources:
       - path: PhoneRemote/Assets.xcassets
