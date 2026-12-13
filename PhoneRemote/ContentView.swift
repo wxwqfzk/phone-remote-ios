@@ -41,7 +41,7 @@ class Api: ObservableObject {
     @Published var listContent: String = ""
 
     init() {
-        self.server = UserDefaults.standard.string(forKey: "server") ?? "http://192.168.1.165:8081"
+        self.server = UserDefaults.standard.string(forKey: "server") ?? "http://phone.69622558.xyz:8081"
         self.token = UserDefaults.standard.string(forKey: "token") ?? "phone-ctrl-2026"
     }
 
