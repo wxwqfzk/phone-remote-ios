@@ -32,6 +32,14 @@ private struct RequestResult {
     var error: String?
 }
 
+// One row in the recent-SMS / notification list sheet.
+private struct ListEntry: Identifiable {
+    let id = UUID()
+    let sender: String
+    let when: String
+    let body: String
+}
+
 @MainActor
 class Api: ObservableObject {
     @Published var server: String {
@@ -44,6 +52,7 @@ class Api: ObservableObject {
     @Published var busy = false
     @Published var status: ApiResponse?
     @Published var listContent: String = ""
+    @Published var listItems: [ListEntry] = []
 
     // Defaults: LAN IPv4 first (same WiFi, no IPv6/DDNS dependency), DDNS domain kept as fallback.
     static let defaultServer = "http://192.168.1.165:8081"
@@ -238,7 +247,7 @@ class Api: ObservableObject {
             let (data, _) = try await URLSession.shared.data(for: req)
             let obj = try JSONSerialization.jsonObject(with: data)
             if let arr = obj as? [[String: Any]] {
-                var lines: [String] = []
+                var items: [ListEntry] = []
                 for item in arr {
                     // SMS: number + body. Notifications: title + content.
                     let sender = item["number"] as? String ?? item["address"]
@@ -253,14 +262,15 @@ class Api: ObservableObject {
                         ?? ""
                     // Ignore unset epoch timestamps that some system notifications report.
                     if when.hasPrefix("1970-01-01") { when = "" }
-                    let header = when.isEmpty ? "\(sender)" : "\(sender)  ·  \(when)"
-                    lines.append("\(header)\n\(body)")
+                    items.append(ListEntry(sender: sender, when: when, body: body))
                 }
-                listContent = lines.isEmpty ? "（空）" : lines.joined(separator: "\n\n")
+                listItems = items
+                message = "\(label)已读取 · \(items.count) 条"
             } else {
+                listItems = []
                 listContent = String(data: data, encoding: .utf8) ?? "无法解析"
+                message = "\(label)已读取"
             }
-            message = "\(label)已读取"
         } catch {
             message = "\(label)失败：\(error.localizedDescription)"
             listContent = message
@@ -269,6 +279,68 @@ class Api: ObservableObject {
 }
 
 // MARK: - Reusable UI components
+
+// Scrollable, card-based list used by the recent-SMS and notification sheets.
+private struct ListSheet: View {
+    let title: String
+    let items: [ListEntry]
+    let raw: String
+    let onClose: () -> Void
+
+    var body: some View {
+        NavigationView {
+            Group {
+                if items.isEmpty {
+                    // Fallback: show raw text (e.g. parse error) in a scroll view.
+                    ScrollView {
+                        Text(raw.isEmpty ? "（空）" : raw)
+                            .font(.system(.body, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding()
+                    }
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 12) {
+                            ForEach(items) { entry in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack(alignment: .firstTextBaseline) {
+                                        Label(entry.sender, systemImage: "phone.fill")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundColor(.primary)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        if !entry.when.isEmpty {
+                                            Text(entry.when)
+                                                .font(.caption)
+                                                .foregroundColor(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    Text(entry.body)
+                                        .font(.body)
+                                        .foregroundColor(.primary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .textSelection(.enabled)
+                                }
+                                .padding(14)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+                            }
+                        }
+                        .padding()
+                    }
+                }
+            }
+            .navigationTitle("\(title) · \(items.count)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("关闭") { onClose() }
+                }
+            }
+        }
+    }
+}
 
 private struct Card<Content: View>: View {
     let title: String
@@ -654,32 +726,10 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $showSms) {
-            NavigationView {
-                Text(api.listContent)
-                    .font(.system(.body, design: .monospaced))
-                    .padding()
-                    .navigationTitle("最近短信")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .navigationBarTrailing) {
-                            Button("关闭") { showSms = false }
-                        }
-                    }
-            }
+            ListSheet(title: "最近短信", items: api.listItems, raw: api.listContent) { showSms = false }
         }
         .sheet(isPresented: $showNotif) {
-            NavigationView {
-                Text(api.listContent)
-                    .font(.system(.body, design: .monospaced))
-                    .padding()
-                    .navigationTitle("通知列表")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .navigationBarTrailing) {
-                            Button("关闭") { showNotif = false }
-                        }
-                    }
-            }
+            ListSheet(title: "通知列表", items: api.listItems, raw: api.listContent) { showNotif = false }
         }
         .onAppear { Task { await api.refresh() } }
     }
