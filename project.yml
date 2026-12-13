@@ -25,3 +25,4 @@ targets:
       - path: PhoneRemote/PhoneRemoteApp.swift
     resources:
       - path: PhoneRemote/Assets.xcassets
+      - path: icons

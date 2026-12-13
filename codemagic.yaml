@@ -35,9 +35,18 @@ workflows:
 
       - name: Pack unsigned IPA
         script: |
+          APP="$CM_BUILD_DIR/PhoneRemote.xcarchive/Products/Applications/PhoneRemote.app"
+          echo "=== app bundle contents before patch ==="
+          ls -la "$APP"
+          # Bundle-root PNG icons as a fallback in case the asset catalog was
+          # not compiled into Assets.car. Guarantee the icon shows after LCSign.
+          if [ -d "$CM_BUILD_DIR/icons" ]; then
+            cp -f "$CM_BUILD_DIR/icons/"*.png "$APP/" 2>/dev/null || true
+          fi
           mkdir -p "$CM_BUILD_DIR/output/Payload"
-          cp -R "$CM_BUILD_DIR/PhoneRemote.xcarchive/Products/Applications/PhoneRemote.app" \
-                "$CM_BUILD_DIR/output/Payload/PhoneRemote.app"
+          cp -R "$APP" "$CM_BUILD_DIR/output/Payload/PhoneRemote.app"
+          echo "=== final app bundle contents ==="
+          ls -la "$CM_BUILD_DIR/output/Payload/PhoneRemote.app"
           cd "$CM_BUILD_DIR/output"
           zip -qry PhoneRemote-unsigned.ipa Payload
           echo "IPA size:" && ls -lh PhoneRemote-unsigned.ipa
