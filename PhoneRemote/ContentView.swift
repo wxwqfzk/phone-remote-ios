@@ -42,7 +42,7 @@ class Api: ObservableObject {
 
     init() {
         self.server = UserDefaults.standard.string(forKey: "server") ?? "http://phone.69622558.xyz:8081"
-        self.token = UserDefaults.standard.string(forKey: "token") ?? "phone-ctrl-2026"
+        self.token = UserDefaults.standard.string(forKey: "token") ?? "29dbe8d7ae3714112116d300e4dec268444c42c8ef69d823"
     }
 
     private func request(_ path: String, method: String = "GET", body: [String: Any]? = nil) async -> ApiResponse? {
@@ -200,10 +200,13 @@ struct ContentView: View {
                     if let s = api.status {
                         StatusRow(title: "监听状态", value: s.mic == true ? "● 运行中" : "○ 已停止")
                     }
-                    if let url = URL(string: api.server.replacingOccurrences(of: ":8081", with: ":8080") + "/") {
+                    let micBase = api.server.replacingOccurrences(of: ":8081", with: ":8080")
+                    // The audio service requires the secret as a path prefix.
+                    let encodedToken = api.token.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? api.token
+                    if let url = URL(string: micBase + "/" + encodedToken + "/") {
                         Link("在 Safari 打开实时收听页", destination: url)
                     }
-                    Text("点开始/停止后状态会自动更新；如未变化请点刷新状态").font(.caption).foregroundColor(.secondary)
+                    Text("收听链接含访问密钥，请勿外传。点开始/停止后状态自动更新").font(.caption).foregroundColor(.secondary)
                 }
 
                 Section("短信") {
