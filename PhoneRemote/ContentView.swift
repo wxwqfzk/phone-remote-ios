@@ -72,22 +72,39 @@ class Api: ObservableObject {
         "http://phone.69622558.xyz:8081",
     ]
 
-    // Build a URL, tolerating raw IPv6 literals (wrap in brackets if needed).
+    // Build a URL. Wrap a bare IPv6 literal host in brackets, but leave IPv4
+    // hosts (e.g. 192.168.1.165:8081) and already-bracketed hosts untouched.
+    // A URL like http://192.168.1.165:8081 contains ":" (scheme + port); naively
+    // bracketing on the first colon produces the invalid http://[192.168.1.165]:8081.
     private func makeURL(_ path: String, base override: String? = nil) -> URL? {
         var base = (override ?? server).trimmingCharacters(in: .whitespacesAndNewlines)
-        if base.contains(":") && !base.contains("[") && !base.hasPrefix("http://[") && !base.hasPrefix("https://[") {
-            // Likely a bare IPv6 literal host; wrap the host part in brackets.
-            if let schemeRange = base.range(of: "://") {
-                let scheme = String(base[..<schemeRange.lowerBound])
-                var hostPort = String(base[schemeRange.upperBound...])
-                if let firstColon = hostPort.range(of: ":") {
-                    let host = String(hostPort[..<firstColon.lowerBound])
-                    let port = String(hostPort[firstColon.upperBound...])
-                    hostPort = "[\(host)]\(port)"
-                } else {
-                    hostPort = "[\(hostPort)]"
+        while base.hasSuffix("/") { base.removeLast() }
+        if let schemeRange = base.range(of: "://") {
+            let scheme = String(base[..<schemeRange.lowerBound])
+            let rest = String(base[schemeRange.upperBound...])
+            // Separate the authority (host[:port]) from any path/query suffix.
+            let end = rest.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) ?? rest.endIndex
+            let authority = String(rest[..<end])
+            let suffix = String(rest[end...])
+            // Split host from a trailing :port. IPv6 has multiple colons in the
+            // host itself; IPv4 has none. A bare IPv6 literal therefore has >1
+            // colon even after removing the final port segment.
+            var host = authority
+            var port = ""
+            if !authority.hasPrefix("[") {
+                // Last colon separates port only if what follows is all digits.
+                if let lastColon = authority.lastIndex(of: ":"),
+                   authority[authority.index(after: lastColon)...].allSatisfy({ $0.isNumber }),
+                   !authority[authority.index(after: lastColon)...].isEmpty {
+                    host = String(authority[..<lastColon])
+                    port = String(authority[lastColon...])
                 }
-                base = "\(scheme)://\(hostPort)"
+            }
+            let hostColons = host.filter { $0 == ":" }.count
+            if !authority.hasPrefix("[") && hostColons > 1 {
+                base = "\(scheme)://[\(host)]\(port)\(suffix)"
+            } else {
+                base = "\(scheme)://\(authority)\(suffix)"
             }
         }
         return URL(string: base + path)
