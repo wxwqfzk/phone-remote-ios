@@ -93,6 +93,24 @@ class Api: ObservableObject {
         message = status == nil ? "获取状态失败" : "状态已更新"
     }
 
+    // Start/stop the mic server, then silently refresh status so the
+    // "麦克风监听" row immediately flips between 运行中 / 已停止.
+    func mic(_ path: String, label: String) async {
+        busy = true
+        defer { busy = false }
+        let r = await request(path, method: "POST")
+        if let e = r?.error {
+            message = "\(label)失败：\(e)"
+        } else {
+            let running = r?.running ?? false
+            message = "\(label)完成 · \(running ? "运行中" : "已停止")"
+        }
+        // Refresh device status (keeps the operation result message intact).
+        if let s = await request("/status") {
+            status = s
+        }
+    }
+
     func fetchList(_ path: String, label: String) async {
         busy = true
         defer { busy = false }
@@ -176,13 +194,16 @@ struct ContentView: View {
 
                 Section("音频监听") {
                     HStack(spacing: 12) {
-                        Button("开始监听") { Task { await api.call("/mic/start", method: "POST", label: "麦克风监听") } }
-                        Button("停止监听") { Task { await api.call("/mic/stop", method: "POST", label: "停止监听") } }
+                        Button("开始监听") { Task { await api.mic("/mic/start", label: "开始监听") } }
+                        Button("停止监听") { Task { await api.mic("/mic/stop", label: "停止监听") } }
+                    }
+                    if let s = api.status {
+                        StatusRow(title: "监听状态", value: s.mic == true ? "● 运行中" : "○ 已停止")
                     }
                     if let url = URL(string: api.server.replacingOccurrences(of: ":8081", with: ":8080") + "/") {
                         Link("在 Safari 打开实时收听页", destination: url)
                     }
-                    Text("手机需与 iPhone 在同一 WiFi").font(.caption).foregroundColor(.secondary)
+                    Text("点开始/停止后状态会自动更新；如未变化请点刷新状态").font(.caption).foregroundColor(.secondary)
                 }
 
                 Section("短信") {
