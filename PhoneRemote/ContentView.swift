@@ -27,6 +27,11 @@ struct ApiResponse: Decodable {
     }
 }
 
+private struct RequestResult {
+    var response: ApiResponse?
+    var error: String?
+}
+
 @MainActor
 class Api: ObservableObject {
     @Published var server: String {
@@ -60,9 +65,16 @@ class Api: ObservableObject {
         message = "已恢复默认地址和密钥"
     }
 
+    // Candidate servers tried in order: current, known-good LAN, then DDNS.
+    // Whichever answers /status first is adopted as the active server.
+    private static let candidates = [
+        "http://192.168.1.165:8081",
+        "http://phone.69622558.xyz:8081",
+    ]
+
     // Build a URL, tolerating raw IPv6 literals (wrap in brackets if needed).
-    private func makeURL(_ path: String) -> URL? {
-        var base = server.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func makeURL(_ path: String, base override: String? = nil) -> URL? {
+        var base = (override ?? server).trimmingCharacters(in: .whitespacesAndNewlines)
         if base.contains(":") && !base.contains("[") && !base.hasPrefix("http://[") && !base.hasPrefix("https://[") {
             // Likely a bare IPv6 literal host; wrap the host part in brackets.
             if let schemeRange = base.range(of: "://") {
@@ -78,20 +90,22 @@ class Api: ObservableObject {
                 base = "\(scheme)://\(hostPort)"
             }
         }
-        if !base.hasSuffix("/") { /* keep as-is; paths start with / */ }
         return URL(string: base + path)
     }
 
-    private func request(_ path: String, method: String = "GET", body: [String: Any]? = nil) async -> ApiResponse? {
-        guard let url = makeURL(path) else {
-            message = "地址无效"
-            return nil
+    // Returns a result carrying either a decoded response or a precise error.
+    // `base` lets refresh probe other candidate servers without mutating state.
+    private func request(_ path: String, method: String = "GET", body: [String: Any]? = nil,
+                         base: String? = nil, quiet: Bool = false) async -> RequestResult {
+        guard let url = makeURL(path, base: base) else {
+            if !quiet { message = "地址无效" }
+            return RequestResult(error: "地址无效")
         }
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue(token, forHTTPHeaderField: "X-Token")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.timeoutInterval = 15
+        req.timeoutInterval = 12
         if let body = body {
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         }
@@ -99,14 +113,21 @@ class Api: ObservableObject {
             let (data, resp) = try await URLSession.shared.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if code == 401 {
-                message = "鉴权失败：检查 Token"
-                return nil
+                if !quiet { message = "鉴权失败：检查 Token" }
+                return RequestResult(error: "鉴权失败(401)")
+            }
+            if code == 404 {
+                return RequestResult(error: "地址错误(404)")
             }
             let decoded = try? JSONDecoder().decode(ApiResponse.self, from: data)
-            return decoded
+            if decoded == nil {
+                return RequestResult(error: "响应解析失败(code \(code))")
+            }
+            return RequestResult(response: decoded)
         } catch {
-            message = "连接失败：\(error.localizedDescription)"
-            return nil
+            let msg = "连接失败：\(error.localizedDescription)"
+            if !quiet { message = msg }
+            return RequestResult(error: msg)
         }
     }
 
@@ -114,20 +135,47 @@ class Api: ObservableObject {
         busy = true
         defer { busy = false }
         let r = await request(path, method: method, body: body)
-        if let e = r?.error {
+        if let e = r.error {
             message = "\(label)失败：\(e)"
         } else {
             message = "\(label)完成"
-            if let out = r?.out, !out.isEmpty { message += " · \(out)" }
-            if let p = r?.path, !p.isEmpty { message += " · 已保存" }
+            if let out = r.response?.out, !out.isEmpty { message += " · \(out)" }
+            if let p = r.response?.path, !p.isEmpty { message += " · 已保存" }
         }
     }
 
+    // Try the current server first, then known-good candidates. Adopt the
+    // first one that answers /status. Surface the precise error from each
+    // attempt so failures are diagnosable instead of a generic message.
     func refresh() async {
         busy = true
         defer { busy = false }
-        status = await request("/status")
-        message = status == nil ? "获取状态失败" : "状态已更新"
+        var tried: [String] = []
+        var seen = Set<String>()
+        func enqueue(_ s: String) {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty && !seen.contains(t) { seen.insert(t); tried.append(t) }
+        }
+        enqueue(server)
+        for c in Api.candidates { enqueue(c) }
+
+        var lastError = "未知错误"
+        for base in tried {
+            let r = await request("/status", base: base, quiet: true)
+            if let s = r.response {
+                status = s
+                if base != server {
+                    server = base   // remember the server that actually works
+                    message = "状态已更新 · 已切换可用地址"
+                } else {
+                    message = "状态已更新"
+                }
+                return
+            }
+            lastError = r.error ?? lastError
+        }
+        status = nil
+        message = "获取状态失败：\(lastError)"
     }
 
     // Start/stop the mic server, then silently refresh status so the
@@ -136,13 +184,14 @@ class Api: ObservableObject {
         busy = true
         defer { busy = false }
         let r = await request(path, method: "POST")
-        if let e = r?.error {
+        if let e = r.error {
             message = "\(label)失败：\(e)"
         } else {
-            let running = r?.running ?? false
+            let running = r.response?.running ?? false
             message = "\(label)完成 · \(running ? "运行中" : "已停止")"
         }
-        if let s = await request("/status") { status = s }
+        let sr = await request("/status", quiet: true)
+        if let s = sr.response { status = s }
     }
 
     func fetchList(_ path: String, label: String) async {
