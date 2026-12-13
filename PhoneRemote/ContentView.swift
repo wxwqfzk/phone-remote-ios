@@ -211,6 +211,21 @@ class Api: ObservableObject {
         if let s = sr.response { status = s }
     }
 
+    // Start/stop SMS forwarding, then refresh status so the toggle state flips.
+    func smsForward(_ path: String, label: String) async {
+        busy = true
+        defer { busy = false }
+        let r = await request(path, method: "POST")
+        if let e = r.error {
+            message = "\(label)失败：\(e)"
+        } else {
+            let running = r.response?.running ?? false
+            message = "\(label)完成 · \(running ? "运行中" : "已停止")"
+        }
+        let sr = await request("/status", quiet: true)
+        if let s = sr.response { status = s }
+    }
+
     func fetchList(_ path: String, label: String) async {
         busy = true
         defer { busy = false }
@@ -225,10 +240,21 @@ class Api: ObservableObject {
             if let arr = obj as? [[String: Any]] {
                 var lines: [String] = []
                 for item in arr {
-                    let sender = item["number"] as? String ?? item["sender"] ?? "-"
-                    let body = item["body"] as? String ?? item["content"] ?? item["title"] ?? ""
-                    let date = item["date"] as? String ?? ""
-                    lines.append("\(sender)  \(date)\n\(body)")
+                    // SMS: number + body. Notifications: title + content.
+                    let sender = item["number"] as? String ?? item["address"]
+                        ?? item["sender"] ?? item["title"] ?? item["packageName"] ?? "-"
+                    let body = item["body"] as? String ?? item["content"] ?? ""
+                    // Android-side receive time: SMS uses "received", notifications
+                    // use "when"; fall back to other common keys.
+                    var when = item["received"] as? String
+                        ?? item["when"] as? String
+                        ?? item["date"] as? String
+                        ?? item["time"] as? String
+                        ?? ""
+                    // Ignore unset epoch timestamps that some system notifications report.
+                    if when.hasPrefix("1970-01-01") { when = "" }
+                    let header = when.isEmpty ? "\(sender)" : "\(sender)  ·  \(when)"
+                    lines.append("\(header)\n\(body)")
                 }
                 listContent = lines.isEmpty ? "（空）" : lines.joined(separator: "\n\n")
             } else {
@@ -518,6 +544,30 @@ struct ContentView: View {
                             }
                             Spacer()
                         }
+                        Divider()
+                        // SMS forwarding toggle
+                        HStack {
+                            Image(systemName: api.status?.sms_forward == true ? "arrowshape.turn.up.right.fill" : "arrowshape.turn.up.right")
+                                .foregroundColor(api.status?.sms_forward == true ? micGreen : .secondary)
+                            Text("短信转发")
+                                .font(.subheadline.weight(.medium))
+                            Text(api.status?.sms_forward == true ? "运行中" : "已停止")
+                                .font(.caption)
+                                .foregroundColor(api.status?.sms_forward == true ? micGreen : .secondary)
+                            Spacer()
+                        }
+                        HStack(spacing: 10) {
+                            ActionButton(title: "开始转发", icon: "play.fill", tint: micGreen) {
+                                Task { await api.smsForward("/smsforward/start", label: "开始转发") }
+                            }
+                            ActionButton(title: "停止转发", icon: "stop.fill", tint: stopRed) {
+                                Task { await api.smsForward("/smsforward/stop", label: "停止转发") }
+                            }
+                            Spacer()
+                        }
+                        Text("转发到 Telegram；列表条目显示手机收到时间")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
                     }
 
                     // Voice & notifications
