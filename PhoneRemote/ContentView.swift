@@ -33,7 +33,7 @@ private struct RequestResult {
 }
 
 // One row in the recent-SMS / notification list sheet.
-private struct ListEntry: Identifiable {
+struct ListEntry: Identifiable {
     let id = UUID()
     let sender: String
     let when: String
