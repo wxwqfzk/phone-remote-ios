@@ -250,9 +250,12 @@ class Api: ObservableObject {
                 var items: [ListEntry] = []
                 for item in arr {
                     // SMS: number + body. Notifications: title + content.
-                    let sender = item["number"] as? String ?? item["address"]
-                        ?? item["sender"] ?? item["title"] ?? item["packageName"] ?? "-"
-                    let body = item["body"] as? String ?? item["content"] ?? ""
+                    // Cast EVERY fallback with `as? String` — otherwise Swift infers
+                    // the whole ?? chain as Any?, which cannot feed a String parameter.
+                    let sender = (item["number"] as? String) ?? (item["address"] as? String)
+                        ?? (item["sender"] as? String) ?? (item["title"] as? String)
+                        ?? (item["packageName"] as? String) ?? "-"
+                    let body = (item["body"] as? String) ?? (item["content"] as? String) ?? ""
                     // Android-side receive time: SMS uses "received", notifications
                     // use "when"; fall back to other common keys.
                     var when = item["received"] as? String
