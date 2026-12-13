@@ -40,13 +40,50 @@ class Api: ObservableObject {
     @Published var status: ApiResponse?
     @Published var listContent: String = ""
 
+    // Defaults: LAN IPv4 first (same WiFi, no IPv6/DDNS dependency), DDNS domain kept as fallback.
+    static let defaultServer = "http://192.168.1.165:8081"
+    static let defaultToken = "29dbe8d7ae3714112116d300e4dec268444c42c8ef69d823"
+
     init() {
-        self.server = UserDefaults.standard.string(forKey: "server") ?? "http://phone.69622558.xyz:8081"
-        self.token = UserDefaults.standard.string(forKey: "token") ?? "29dbe8d7ae3714112116d300e4dec268444c42c8ef69d823"
+        let savedServer = UserDefaults.standard.string(forKey: "server") ?? ""
+        let savedToken = UserDefaults.standard.string(forKey: "token") ?? ""
+        self.server = savedServer.isEmpty ? Api.defaultServer : savedServer
+        self.token = savedToken.isEmpty ? Api.defaultToken : savedToken
+    }
+
+    // Wipe stale saved settings and restore known-good defaults.
+    func resetToDefaults() {
+        UserDefaults.standard.removeObject(forKey: "server")
+        UserDefaults.standard.removeObject(forKey: "token")
+        server = Api.defaultServer
+        token = Api.defaultToken
+        message = "已恢复默认地址和密钥"
+    }
+
+    // Build a URL, tolerating raw IPv6 literals (wrap in brackets if needed).
+    private func makeURL(_ path: String) -> URL? {
+        var base = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        if base.contains(":") && !base.contains("[") && !base.hasPrefix("http://[") && !base.hasPrefix("https://[") {
+            // Likely a bare IPv6 literal host; wrap the host part in brackets.
+            if let schemeRange = base.range(of: "://") {
+                let scheme = String(base[..<schemeRange.lowerBound])
+                var hostPort = String(base[schemeRange.upperBound...])
+                if let firstColon = hostPort.range(of: ":") {
+                    let host = String(hostPort[..<firstColon.lowerBound])
+                    let port = String(hostPort[firstColon.upperBound...])
+                    hostPort = "[\(host)]\(port)"
+                } else {
+                    hostPort = "[\(hostPort)]"
+                }
+                base = "\(scheme)://\(hostPort)"
+            }
+        }
+        if !base.hasSuffix("/") { /* keep as-is; paths start with / */ }
+        return URL(string: base + path)
     }
 
     private func request(_ path: String, method: String = "GET", body: [String: Any]? = nil) async -> ApiResponse? {
-        guard let url = URL(string: server + path) else {
+        guard let url = makeURL(path) else {
             message = "地址无效"
             return nil
         }
@@ -111,7 +148,7 @@ class Api: ObservableObject {
     func fetchList(_ path: String, label: String) async {
         busy = true
         defer { busy = false }
-        guard let url = URL(string: server + path) else { message = "地址无效"; return }
+        guard let url = makeURL(path) else { message = "地址无效"; return }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
         req.setValue(token, forHTTPHeaderField: "X-Token")
@@ -320,8 +357,15 @@ struct ContentView: View {
                             ActionButton(title: "刷新状态", icon: "arrow.clockwise", tint: .blue) {
                                 Task { await api.refresh() }
                             }
+                            ActionButton(title: "恢复默认", icon: "arrow.counterclockwise", tint: .blue, filled: false) {
+                                api.resetToDefaults()
+                                Task { await api.refresh() }
+                            }
                             Spacer()
                         }
+                        Text("默认走局域网 192.168.1.165；外出可把地址改为 http://phone.69622558.xyz:8081")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
                     }
 
                     // Device status
