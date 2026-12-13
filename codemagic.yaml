@@ -16,6 +16,10 @@ workflows:
         script: |
           brew install xcodegen
           xcodegen generate --spec project.yml
+          echo "=== RESOURCES BUILD PHASE ==="
+          awk '/PBXResourcesBuildPhase/{flag=1} flag{print} /isa = PBXResourcesBuildPhase/{c++} c&&/){if(++n>25)exit}' PhoneRemote.xcodeproj/project.pbxproj | head -40
+          echo "=== asset refs ==="
+          grep -n -i "xcassets\|Assets.car\|AppIcon\|AccentColor" PhoneRemote.xcodeproj/project.pbxproj | head -30
 
       - name: Build unsigned app
         script: |
