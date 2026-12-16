@@ -54,10 +54,11 @@ class Api: ObservableObject {
     @Published var listContent: String = ""
     @Published var listItems: [ListEntry] = []
 
-    // Pure IPv6 build: the only server is the DDNS domain, which has AAAA
-    // records only (no A record), so DNS resolution always yields IPv6 and
-    // every request travels over IPv6. No IPv4 address is used anywhere.
-    static let defaultServer = "http://phone.69622558.xyz:8081"
+    // HTTPS build: the DDNS domain has AAAA records only, so DNS resolution
+    // always yields IPv6 and every request travels over IPv6. TLS with a
+    // publicly-trusted Let's Encrypt certificate means ATS allows the
+    // connection even if a signing tool strips ATS keys from Info.plist.
+    static let defaultServer = "https://phone.69622558.xyz:8081"
     static let defaultToken = "29dbe8d7ae3714112116d300e4dec268444c42c8ef69d823"
 
     // One-time migration for the pure-IPv6 build: older installs persisted the
@@ -65,6 +66,10 @@ class Api: ObservableObject {
     // UserDefaults, would otherwise keep using IPv4. Force the AAAA-only domain
     // once, so this version never connects over IPv4 regardless of stale data.
     private static let ipv6MigrationKey = "migratedToIPv6Only_v1"
+    // One-time migration for the HTTPS build: the pure-IPv6 build persisted the
+    // http:// domain. Upgrade any saved http:// address to https:// so ATS no
+    // longer blocks it. Preserves a customised token.
+    private static let httpsMigrationKey = "migratedToHTTPS_v1"
 
     init() {
         let defaults = UserDefaults.standard
@@ -76,6 +81,18 @@ class Api: ObservableObject {
             defaults.set(Api.defaultServer, forKey: "server")
             defaults.set(true, forKey: Api.ipv6MigrationKey)
             savedServer = Api.defaultServer
+        }
+        if !defaults.bool(forKey: Api.httpsMigrationKey) {
+            // Replace any persisted http:// address (including the pure-IPv6
+            // default) with the HTTPS one. No IPv4 literal exists in this build.
+            defaults.set(Api.defaultServer, forKey: "server")
+            defaults.set(true, forKey: Api.httpsMigrationKey)
+            savedServer = Api.defaultServer
+        }
+        // Defensive: even if a migration flag was set, never keep a http:// URL.
+        if savedServer.lowercased().hasPrefix("http://") {
+            savedServer = Api.defaultServer
+            defaults.set(savedServer, forKey: "server")
         }
         self.server = savedServer.isEmpty ? Api.defaultServer : savedServer
         self.token = savedToken.isEmpty ? Api.defaultToken : savedToken
@@ -93,7 +110,7 @@ class Api: ObservableObject {
     // Pure IPv6: only the AAAA-only DDNS domain is ever tried. No IPv4 LAN
     // fallback. Whichever answers /status first is adopted as the active server.
     private static let candidates = [
-        "http://phone.69622558.xyz:8081",
+        "https://phone.69622558.xyz:8081",
     ]
 
     // Build a URL. Wrap a bare IPv6 literal host in brackets, but leave IPv4
@@ -545,7 +562,7 @@ struct ContentView: View {
                             }
                             Spacer()
                         }
-                        Text("纯 IPv6 版：仅通过 DDNS 域名 phone.69622558.xyz 连接，需当前网络支持 IPv6")
+                        Text("HTTPS 版：仅通过 DDNS 域名 phone.69622558.xyz 加密连接，需当前网络支持 IPv6")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
