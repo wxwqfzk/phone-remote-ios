@@ -1,4 +1,92 @@
 import SwiftUI
+import WebKit
+import AVFoundation
+
+// MARK: - In-app microphone browser (WKWebView)
+// Loads the microphone service's HTML page, which contains an <audio> element
+// streaming HLS. Keeps listening inside the app instead of jumping to Safari.
+struct MicWebView: UIViewRepresentable {
+    let url: URL
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        // Let the page's <audio autoplay> start without a second tap.
+        config.mediaTypesRequiringUserActionForPlayback = []
+        if #available(iOS 14.5, *) {
+            config.defaultWebpagePreferences.allowsContentJavaScript = true
+        }
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = context.coordinator
+        web.allowsBackForwardNavigationGestures = true
+        web.scrollView.contentInsetAdjustmentBehavior = .automatic
+        web.load(URLRequest(url: url))
+        return web
+    }
+
+    func updateUIView(_ web: WKWebView, context: Context) {}
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        // Keep the audio session active so playback survives screen lock/background.
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
+            try? AVAudioSession.sharedInstance().setActive(true)
+        }
+    }
+}
+
+// Full-screen in-app browser for the microphone stream.
+struct MicBrowserView: View {
+    @ObservedObject var api: Api
+    let dismiss: () -> Void
+    @State private var reloadToken = 0
+
+    private var listenURL: URL? {
+        let base = api.audioBase()
+        let encoded = api.token.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? api.token
+        return URL(string: base + "/" + encoded + "/")
+    }
+
+    var body: some View {
+        NavigationView {
+            Group {
+                if let url = listenURL {
+                    MicWebView(url: url)
+                        .id(reloadToken)
+                } else {
+                    VStack(spacing: 12) {
+                        Image(systemName: "link.badge.plus")
+                            .font(.largeTitle)
+                        Text("收听地址无效，请检查设置里的服务地址")
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+            .navigationTitle("实时收听")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("完成") { dismiss() }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    HStack {
+                        Button { reloadToken += 1 } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        if let url = listenURL {
+                            Link(destination: url) {
+                                Image(systemName: "safari")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+    }
+}
 
 // MARK: - API client
 
@@ -526,6 +614,7 @@ struct ContentView: View {
     @State private var callNumber = ""
     @State private var showSms = false
     @State private var showNotif = false
+    @State private var showMicWeb = false
     @State private var selection = 0
 
     private let micGreen = Color(red: 0.16, green: 0.72, blue: 0.44)
@@ -559,6 +648,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showNotif) {
             ListSheet(title: "通知列表", items: api.listItems, raw: api.listContent) { showNotif = false }
+        }
+        .fullScreenCover(isPresented: $showMicWeb) {
+            MicBrowserView(api: api) { showMicWeb = false }
         }
         .overlay {
             if api.busy {
@@ -778,23 +870,21 @@ struct ContentView: View {
                 }
                 .font(.subheadline.weight(.medium))
             }
-            let micBase = api.audioBase()
-            let encodedToken = api.token.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? api.token
-            if let url = URL(string: micBase + "/" + encodedToken + "/") {
-                Link(destination: url) {
-                    HStack {
-                        Image(systemName: "safari.fill")
-                        Text("在 Safari 打开实时收听页")
-                        Spacer()
-                        Image(systemName: "arrow.up.right")
-                            .font(.caption)
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .foregroundColor(.accentColor)
-                    .padding(.vertical, 4)
+            Button {
+                showMicWeb = true
+            } label: {
+                HStack {
+                    Image(systemName: "waveform.circle.fill")
+                    Text("在 App 内实时收听")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
                 }
+                .font(.subheadline.weight(.medium))
+                .foregroundColor(.accentColor)
+                .padding(.vertical, 4)
             }
-            Text("收听链接含访问密钥，请勿外传。点开始/停止后状态自动更新")
+            Text("内嵌播放器直接收听，不跳转 Safari；支持锁屏后台播放。点开始/停止后状态自动更新")
                 .font(.caption)
                 .foregroundColor(.secondary)
         }
