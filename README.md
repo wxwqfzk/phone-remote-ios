@@ -12,7 +12,7 @@
 
 ## 手机端依赖（已完成）
 
-Termux 上运行 `~/phone_ctrl.py`（HTTP 服务，端口 8081，Token 鉴权），开机自启脚本 `~/.termux/boot/start-phone-ctrl.sh`。
+Termux 上运行 `~/phone_ctrl.py`（HTTPS 服务，端口 50123，Token 鉴权），音频服务 `~/mic_server.py` 用 50124，开机自启脚本 `~/.termux/boot/start-all.sh`。
 iPhone 需与手机在同一 WiFi。
 
 ## 签名方式（LCSign）

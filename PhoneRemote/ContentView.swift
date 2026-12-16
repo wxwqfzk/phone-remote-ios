@@ -58,8 +58,11 @@ class Api: ObservableObject {
     // always yields IPv6 and every request travels over IPv6. TLS with a
     // publicly-trusted Let's Encrypt certificate means ATS allows the
     // connection even if a signing tool strips ATS keys from Info.plist.
-    static let defaultServer = "https://phone.69622558.xyz:8081"
+    static let defaultServer = "https://phone.69622558.xyz:50123"
     static let defaultToken = "29dbe8d7ae3714112116d300e4dec268444c42c8ef69d823"
+    // Control/audio ports moved off the well-known 8081/8080 to random high
+    // ports. Existing installs persisted the old address, so force one migration.
+    private static let portMigrationKey = "migratedToRandomPorts_v1"
 
     // One-time migration for the pure-IPv6 build: older installs persisted the
     // IPv4 LAN address (192.168.1.165) and, since overwrite installs keep
@@ -89,6 +92,11 @@ class Api: ObservableObject {
             savedServer = Api.defaultServer
             defaults.set(savedServer, forKey: "server")
         }
+        if !defaults.bool(forKey: Api.portMigrationKey) {
+            defaults.set(Api.defaultServer, forKey: "server")
+            defaults.set(true, forKey: Api.portMigrationKey)
+            savedServer = Api.defaultServer
+        }
         self.server = savedServer.isEmpty ? Api.defaultServer : savedServer
         self.token = savedToken.isEmpty ? Api.defaultToken : savedToken
     }
@@ -102,7 +110,7 @@ class Api: ObservableObject {
     }
 
     private static let candidates = [
-        "https://phone.69622558.xyz:8081",
+        "https://phone.69622558.xyz:50123",
     ]
 
     // Wrap a bare IPv6 literal host in brackets; leave IPv4 / domain hosts alone.
@@ -133,6 +141,31 @@ class Api: ObservableObject {
             }
         }
         return URL(string: base + path)
+    }
+
+    // Derive the microphone service URL from the control address by replacing
+    // its port with the audio port (50124). Works for domains, IPv4 and IPv6
+    // literals, so a customised server address still opens the right link.
+    fileprivate func audioBase() -> String {
+        var base = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        while base.hasSuffix("/") { base.removeLast() }
+        guard let schemeRange = base.range(of: "://") else { return base }
+        let scheme = String(base[..<schemeRange.lowerBound])
+        let rest = String(base[schemeRange.upperBound...])
+        let end = rest.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) ?? rest.endIndex
+        var authority = String(rest[..<end])
+        let suffix = String(rest[end...])
+        if authority.hasPrefix("[") {
+            if let close = authority.firstIndex(of: "]") {
+                let after = authority[authority.index(after: close)...]
+                if after.hasPrefix(":") { authority = String(authority[...close]) }
+            }
+        } else if let lastColon = authority.lastIndex(of: ":"),
+                  authority[authority.index(after: lastColon)...].allSatisfy({ $0.isNumber }),
+                  !authority[authority.index(after: lastColon)...].isEmpty {
+            authority = String(authority[..<lastColon])
+        }
+        return "\(scheme)://\(authority):50124\(suffix)"
     }
 
     private func request(_ path: String, method: String = "GET", body: [String: Any]? = nil,
@@ -745,7 +778,7 @@ struct ContentView: View {
                 }
                 .font(.subheadline.weight(.medium))
             }
-            let micBase = api.server.replacingOccurrences(of: ":8081", with: ":8080")
+            let micBase = api.audioBase()
             let encodedToken = api.token.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? api.token
             if let url = URL(string: micBase + "/" + encodedToken + "/") {
                 Link(destination: url) {
