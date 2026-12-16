@@ -76,20 +76,15 @@ class Api: ObservableObject {
         var savedServer = defaults.string(forKey: "server") ?? ""
         let savedToken = defaults.string(forKey: "token") ?? ""
         if !defaults.bool(forKey: Api.ipv6MigrationKey) {
-            // Always contain the IPv4 address in this build; keep the token so
-            // the user's key (if customised) is preserved.
             defaults.set(Api.defaultServer, forKey: "server")
             defaults.set(true, forKey: Api.ipv6MigrationKey)
             savedServer = Api.defaultServer
         }
         if !defaults.bool(forKey: Api.httpsMigrationKey) {
-            // Replace any persisted http:// address (including the pure-IPv6
-            // default) with the HTTPS one. No IPv4 literal exists in this build.
             defaults.set(Api.defaultServer, forKey: "server")
             defaults.set(true, forKey: Api.httpsMigrationKey)
             savedServer = Api.defaultServer
         }
-        // Defensive: even if a migration flag was set, never keep a http:// URL.
         if savedServer.lowercased().hasPrefix("http://") {
             savedServer = Api.defaultServer
             defaults.set(savedServer, forKey: "server")
@@ -98,7 +93,6 @@ class Api: ObservableObject {
         self.token = savedToken.isEmpty ? Api.defaultToken : savedToken
     }
 
-    // Wipe stale saved settings and restore known-good defaults.
     func resetToDefaults() {
         UserDefaults.standard.removeObject(forKey: "server")
         UserDefaults.standard.removeObject(forKey: "token")
@@ -107,33 +101,23 @@ class Api: ObservableObject {
         message = "已恢复默认地址和密钥"
     }
 
-    // Pure IPv6: only the AAAA-only DDNS domain is ever tried. No IPv4 LAN
-    // fallback. Whichever answers /status first is adopted as the active server.
     private static let candidates = [
         "https://phone.69622558.xyz:8081",
     ]
 
-    // Build a URL. Wrap a bare IPv6 literal host in brackets, but leave IPv4
-    // hosts (e.g. 192.168.1.165:8081) and already-bracketed hosts untouched.
-    // A URL like http://192.168.1.165:8081 contains ":" (scheme + port); naively
-    // bracketing on the first colon produces the invalid http://[192.168.1.165]:8081.
+    // Wrap a bare IPv6 literal host in brackets; leave IPv4 / domain hosts alone.
     private func makeURL(_ path: String, base override: String? = nil) -> URL? {
         var base = (override ?? server).trimmingCharacters(in: .whitespacesAndNewlines)
         while base.hasSuffix("/") { base.removeLast() }
         if let schemeRange = base.range(of: "://") {
             let scheme = String(base[..<schemeRange.lowerBound])
             let rest = String(base[schemeRange.upperBound...])
-            // Separate the authority (host[:port]) from any path/query suffix.
             let end = rest.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) ?? rest.endIndex
             let authority = String(rest[..<end])
             let suffix = String(rest[end...])
-            // Split host from a trailing :port. IPv6 has multiple colons in the
-            // host itself; IPv4 has none. A bare IPv6 literal therefore has >1
-            // colon even after removing the final port segment.
             var host = authority
             var port = ""
             if !authority.hasPrefix("[") {
-                // Last colon separates port only if what follows is all digits.
                 if let lastColon = authority.lastIndex(of: ":"),
                    authority[authority.index(after: lastColon)...].allSatisfy({ $0.isNumber }),
                    !authority[authority.index(after: lastColon)...].isEmpty {
@@ -151,8 +135,6 @@ class Api: ObservableObject {
         return URL(string: base + path)
     }
 
-    // Returns a result carrying either a decoded response or a precise error.
-    // `base` lets refresh probe other candidate servers without mutating state.
     private func request(_ path: String, method: String = "GET", body: [String: Any]? = nil,
                          base: String? = nil, quiet: Bool = false) async -> RequestResult {
         guard let url = makeURL(path, base: base) else {
@@ -202,9 +184,6 @@ class Api: ObservableObject {
         }
     }
 
-    // Try the current server first, then known-good candidates. Adopt the
-    // first one that answers /status. Surface the precise error from each
-    // attempt so failures are diagnosable instead of a generic message.
     func refresh() async {
         busy = true
         defer { busy = false }
@@ -223,7 +202,7 @@ class Api: ObservableObject {
             if let s = r.response {
                 status = s
                 if base != server {
-                    server = base   // remember the server that actually works
+                    server = base
                     message = "状态已更新 · 已切换可用地址"
                 } else {
                     message = "状态已更新"
@@ -236,8 +215,6 @@ class Api: ObservableObject {
         message = "获取状态失败：\(lastError)"
     }
 
-    // Start/stop the mic server, then silently refresh status so the
-    // "麦克风监听" row immediately flips between 运行中 / 已停止.
     func mic(_ path: String, label: String) async {
         busy = true
         defer { busy = false }
@@ -252,7 +229,6 @@ class Api: ObservableObject {
         if let s = sr.response { status = s }
     }
 
-    // Start/stop SMS forwarding, then refresh status so the toggle state flips.
     func smsForward(_ path: String, label: String) async {
         busy = true
         defer { busy = false }
@@ -281,21 +257,15 @@ class Api: ObservableObject {
             if let arr = obj as? [[String: Any]] {
                 var items: [ListEntry] = []
                 for item in arr {
-                    // SMS: number + body. Notifications: title + content.
-                    // Cast EVERY fallback with `as? String` — otherwise Swift infers
-                    // the whole ?? chain as Any?, which cannot feed a String parameter.
                     let sender = (item["number"] as? String) ?? (item["address"] as? String)
                         ?? (item["sender"] as? String) ?? (item["title"] as? String)
                         ?? (item["packageName"] as? String) ?? "-"
                     let body = (item["body"] as? String) ?? (item["content"] as? String) ?? ""
-                    // Android-side receive time: SMS uses "received", notifications
-                    // use "when"; fall back to other common keys.
                     var when = item["received"] as? String
                         ?? item["when"] as? String
                         ?? item["date"] as? String
                         ?? item["time"] as? String
                         ?? ""
-                    // Ignore unset epoch timestamps that some system notifications report.
                     if when.hasPrefix("1970-01-01") { when = "" }
                     items.append(ListEntry(sender: sender, when: when, body: body))
                 }
@@ -315,7 +285,6 @@ class Api: ObservableObject {
 
 // MARK: - Reusable UI components
 
-// Scrollable, card-based list used by the recent-SMS and notification sheets.
 private struct ListSheet: View {
     let title: String
     let items: [ListEntry]
@@ -326,7 +295,6 @@ private struct ListSheet: View {
         NavigationView {
             Group {
                 if items.isEmpty {
-                    // Fallback: show raw text (e.g. parse error) in a scroll view.
                     ScrollView {
                         Text(raw.isEmpty ? "（空）" : raw)
                             .font(.system(.body, design: .monospaced))
@@ -429,6 +397,7 @@ private struct ActionButton: View {
     let icon: String
     var tint: Color = .accentColor
     var filled: Bool = true
+    var expand: Bool = false
     let action: () -> Void
 
     var body: some View {
@@ -440,6 +409,7 @@ private struct ActionButton: View {
             .font(.subheadline.weight(.semibold))
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
+            .frame(maxWidth: expand ? CGFloat.infinity : nil)
             .foregroundColor(filled ? .white : tint)
             .background {
                 if filled {
@@ -479,6 +449,37 @@ private struct FieldRow: View {
     }
 }
 
+// Compact message banner shown at the top of every tab so action feedback is
+// visible no matter which page the user is on.
+private struct MessageBanner: View {
+    let message: String
+    let busy: Bool
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: busy ? "arrow.triangle.2.circlepath" : "info.circle.fill")
+                .foregroundColor(.accentColor)
+            Text(message)
+                .font(.subheadline)
+                .lineLimit(2)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 13))
+    }
+}
+
+private struct RefreshButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.clockwise.circle.fill")
+        }
+    }
+}
+
 // MARK: - Root view
 
 struct ContentView: View {
@@ -492,273 +493,33 @@ struct ContentView: View {
     @State private var callNumber = ""
     @State private var showSms = false
     @State private var showNotif = false
+    @State private var selection = 0
 
     private let micGreen = Color(red: 0.16, green: 0.72, blue: 0.44)
     private let stopRed = Color(red: 0.92, green: 0.32, blue: 0.34)
+    private let opColumns = [GridItem(.adaptive(minimum: 104), spacing: 10)]
 
     var body: some View {
-        NavigationView {
-            ScrollView {
-                VStack(spacing: 18) {
+        TabView(selection: $selection) {
+            NavigationView { statusPage }
+                .tabItem { Label("状态", systemImage: "iphone") }
+                .tag(0)
 
-                    // Hero header
-                    ZStack(alignment: .leading) {
-                        LinearGradient(
-                            colors: [Color.indigo, Color.purple, Color.blue],
-                            startPoint: .topLeading, endPoint: .bottomTrailing
-                        )
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack(spacing: 10) {
-                                    Image(systemName: "iphone.radiowaves.left.and.right")
-                                        .font(.system(size: 30, weight: .semibold))
-                                    Text("手机遥控")
-                                        .font(.system(size: 27, weight: .bold))
-                                }
-                                Text("远程控制 · 环境监听")
-                                    .font(.subheadline)
-                                    .opacity(0.88)
-                            }
-                            Spacer()
-                            VStack(spacing: 4) {
-                                Circle()
-                                    .fill(api.status == nil ? Color.white.opacity(0.45) : Color.green)
-                                    .frame(width: 13, height: 13)
-                                    .shadow(color: .white.opacity(0.5), radius: 3)
-                                Text(api.status == nil ? "未连接" : "已连接")
-                                    .font(.caption2)
-                            }
-                        }
-                        .padding(20)
-                        .foregroundColor(.white)
-                    }
-                    .frame(height: 128)
-                    .clipShape(RoundedRectangle(cornerRadius: 20))
-                    .shadow(color: .purple.opacity(0.28), radius: 14, y: 6)
+            NavigationView { micPage }
+                .tabItem { Label("监听", systemImage: "mic.circle") }
+                .tag(1)
 
-                    // Message banner
-                    HStack(spacing: 9) {
-                        Image(systemName: api.busy ? "arrow.triangle.2.circlepath" : "info.circle.fill")
-                            .foregroundColor(.accentColor)
-                        Text(api.message)
-                            .font(.subheadline)
-                        Spacer()
-                    }
-                    .padding(12)
-                    .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 13))
+            NavigationView { smsPage }
+                .tabItem { Label("短信", systemImage: "message.circle") }
+                .tag(2)
 
-                    // Connection
-                    Card(title: "连接设置", icon: "link.circle.fill", tint: .blue) {
-                        FieldRow(icon: "server.rack", placeholder: "服务地址",
-                                 text: $api.server, keyboard: .URL)
-                        FieldRow(icon: "key.fill", placeholder: "访问密钥", text: $api.token)
-                        HStack {
-                            ActionButton(title: "刷新状态", icon: "arrow.clockwise", tint: .blue) {
-                                Task { await api.refresh() }
-                            }
-                            ActionButton(title: "恢复默认", icon: "arrow.counterclockwise", tint: .blue, filled: false) {
-                                api.resetToDefaults()
-                                Task { await api.refresh() }
-                            }
-                            Spacer()
-                        }
-                        Text("HTTPS 版：仅通过 DDNS 域名 phone.69622558.xyz 加密连接，需当前网络支持 IPv6")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
+            NavigationView { toolsPage }
+                .tabItem { Label("工具", systemImage: "square.grid.2x2") }
+                .tag(3)
 
-                    // Device status
-                    Card(title: "设备状态", icon: "iphone.circle.fill", tint: .purple) {
-                        if let s = api.status {
-                            StatusPill(title: "时间", value: s.time ?? "-")
-                            StatusPill(title: "电池",
-                                       value: "\(s.battery?.status ?? "-") \(s.battery?.percentage.map { "\($0)%" } ?? "")")
-                            StatusPill(title: "充电", value: s.battery?.plugged ?? "-")
-                            StatusPill(title: "WiFi", value: s.wifi?.ssid ?? "-")
-                            StatusPill(title: "本机 IP", value: s.wifi?.ip ?? "-")
-                            Divider()
-                            StatusPill(title: "麦克风监听",
-                                       value: s.mic == true ? "运行中" : "已停止", active: s.mic == true)
-                            StatusPill(title: "短信转发",
-                                       value: s.sms_forward == true ? "运行中" : "已停止",
-                                       active: s.sms_forward == true)
-                        } else {
-                            Text("点“刷新状态”查看设备信息")
-                                .font(.subheadline)
-                                .foregroundColor(.secondary)
-                        }
-                    }
-
-                    // Audio monitoring
-                    Card(title: "音频监听", icon: "mic.circle.fill", tint: .pink) {
-                        HStack(spacing: 10) {
-                            ActionButton(title: "开始监听", icon: "play.fill", tint: micGreen) {
-                                Task { await api.mic("/mic/start", label: "开始监听") }
-                            }
-                            ActionButton(title: "停止监听", icon: "stop.fill", tint: stopRed) {
-                                Task { await api.mic("/mic/stop", label: "停止监听") }
-                            }
-                            Spacer()
-                        }
-                        if let s = api.status {
-                            HStack {
-                                Image(systemName: s.mic == true ? "waveform" : "waveform.slash")
-                                    .foregroundColor(s.mic == true ? micGreen : .secondary)
-                                Text(s.mic == true ? "正在监听" : "已停止")
-                                    .foregroundColor(s.mic == true ? micGreen : .secondary)
-                                Spacer()
-                            }
-                            .font(.subheadline.weight(.medium))
-                        }
-                        let micBase = api.server.replacingOccurrences(of: ":8081", with: ":8080")
-                        let encodedToken = api.token.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? api.token
-                        if let url = URL(string: micBase + "/" + encodedToken + "/") {
-                            Link(destination: url) {
-                                HStack {
-                                    Image(systemName: "safari.fill")
-                                    Text("在 Safari 打开实时收听页")
-                                    Spacer()
-                                    Image(systemName: "arrow.up.right")
-                                        .font(.caption)
-                                }
-                                .font(.subheadline.weight(.medium))
-                                .foregroundColor(.accentColor)
-                                .padding(.vertical, 4)
-                            }
-                        }
-                        Text("收听链接含访问密钥，请勿外传。点开始/停止后状态自动更新")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-
-                    // SMS
-                    Card(title: "短信", icon: "message.circle.fill", tint: .green) {
-                        FieldRow(icon: "phone.fill", placeholder: "接收号码",
-                                 text: $smsNumber, keyboard: .phonePad)
-                        FieldRow(icon: "text.bubble.fill", placeholder: "短信内容", text: $smsText)
-                        HStack(spacing: 10) {
-                            ActionButton(title: "发送短信", icon: "paperplane.fill", tint: .green) {
-                                Task {
-                                    await api.call("/sms", method: "POST",
-                                                   body: ["number": smsNumber, "message": smsText], label: "短信")
-                                }
-                            }
-                            ActionButton(title: "最近短信", icon: "list.bullet", tint: .green, filled: false) {
-                                Task {
-                                    await api.fetchList("/sms/list?limit=20", label: "短信")
-                                    showSms = true
-                                }
-                            }
-                            Spacer()
-                        }
-                        Divider()
-                        // SMS forwarding toggle
-                        HStack {
-                            Image(systemName: api.status?.sms_forward == true ? "arrowshape.turn.up.right.fill" : "arrowshape.turn.up.right")
-                                .foregroundColor(api.status?.sms_forward == true ? micGreen : .secondary)
-                            Text("短信转发")
-                                .font(.subheadline.weight(.medium))
-                            Text(api.status?.sms_forward == true ? "运行中" : "已停止")
-                                .font(.caption)
-                                .foregroundColor(api.status?.sms_forward == true ? micGreen : .secondary)
-                            Spacer()
-                        }
-                        HStack(spacing: 10) {
-                            ActionButton(title: "开始转发", icon: "play.fill", tint: micGreen) {
-                                Task { await api.smsForward("/smsforward/start", label: "开始转发") }
-                            }
-                            ActionButton(title: "停止转发", icon: "stop.fill", tint: stopRed) {
-                                Task { await api.smsForward("/smsforward/stop", label: "停止转发") }
-                            }
-                            Spacer()
-                        }
-                        Text("转发到 Telegram；列表条目显示手机收到时间")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-
-                    // Voice & notifications
-                    Card(title: "语音与提醒", icon: "bell.circle.fill", tint: .orange) {
-                        FieldRow(icon: "megaphone.fill", placeholder: "要播报的文字", text: $ttsText)
-                        ActionButton(title: "手机语音播报", icon: "speaker.wave.2.fill", tint: .orange) {
-                            Task { await api.call("/tts", method: "POST", body: ["text": ttsText], label: "播报") }
-                        }
-                        Divider()
-                        FieldRow(icon: "bell.fill", placeholder: "通知标题", text: $notifyTitle)
-                        FieldRow(icon: "doc.text.fill", placeholder: "通知内容", text: $notifyContent)
-                        ActionButton(title: "发通知到手机", icon: "bell.badge.fill", tint: .orange, filled: false) {
-                            Task {
-                                await api.call("/notify", method: "POST",
-                                               body: ["title": notifyTitle, "content": notifyContent], label: "通知")
-                            }
-                        }
-                    }
-
-                    // Device operations
-                    Card(title: "设备操作", icon: "hand.raised.circle.fill", tint: .teal) {
-                        HStack(spacing: 8) {
-                            ActionButton(title: "拍照", icon: "camera.fill", tint: .teal, filled: false) {
-                                Task { await api.call("/camera", method: "POST", label: "拍照") }
-                            }
-                            ActionButton(title: "手电开", icon: "flashlight.on.fill", tint: .yellow, filled: false) {
-                                Task { await api.call("/torch", method: "POST", body: ["state": "on"], label: "手电筒") }
-                            }
-                            ActionButton(title: "手电关", icon: "flashlight.off.fill", tint: .gray, filled: false) {
-                                Task { await api.call("/torch", method: "POST", body: ["state": "off"], label: "手电筒") }
-                            }
-                        }
-                        ActionButton(title: "震动 500ms", icon: "iphone.radiowaves.left.and.right", tint: .teal, filled: false) {
-                            Task { await api.call("/vibrate", method: "POST", body: ["ms": 500], label: "震动") }
-                        }
-                        Divider()
-                        FieldRow(icon: "clipboard.fill", placeholder: "写入剪贴板的文字", text: $clipText)
-                        ActionButton(title: "写入剪贴板", icon: "doc.on.clipboard.fill", tint: .teal, filled: false) {
-                            Task { await api.call("/clipboard", method: "POST", body: ["text": clipText], label: "剪贴板") }
-                        }
-                        FieldRow(icon: "phone.arrow.up.right.fill", placeholder: "拨号号码",
-                                 text: $callNumber, keyboard: .phonePad)
-                        ActionButton(title: "拨打电话", icon: "phone.fill", tint: .red, filled: false) {
-                            Task { await api.call("/call", method: "POST", body: ["number": callNumber], label: "拨号") }
-                        }
-                    }
-
-                    // View
-                    Card(title: "查看", icon: "eye.circle.fill", tint: .indigo) {
-                        ActionButton(title: "读取通知列表", icon: "bell.badge.fill", tint: .indigo, filled: false) {
-                            Task {
-                                await api.fetchList("/notifications", label: "通知")
-                                showNotif = true
-                            }
-                        }
-                    }
-
-                    Text("手机遥控 · 通过 DDNS 域名远程访问")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .padding(.bottom, 8)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-            }
-            .background(Color(.systemGroupedBackground))
-            .navigationTitle("手机遥控")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        Task { await api.refresh() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise.circle.fill")
-                    }
-                }
-            }
-            .overlay {
-                if api.busy {
-                    ProgressView()
-                        .padding(22)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-                }
-            }
+            NavigationView { settingsPage }
+                .tabItem { Label("设置", systemImage: "gearshape") }
+                .tag(4)
         }
         .sheet(isPresented: $showSms) {
             ListSheet(title: "最近短信", items: api.listItems, raw: api.listContent) { showSms = false }
@@ -766,6 +527,347 @@ struct ContentView: View {
         .sheet(isPresented: $showNotif) {
             ListSheet(title: "通知列表", items: api.listItems, raw: api.listContent) { showNotif = false }
         }
+        .overlay {
+            if api.busy {
+                ProgressView()
+                    .padding(22)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            }
+        }
         .onAppear { Task { await api.refresh() } }
+    }
+
+    // MARK: - Pages
+
+    @ViewBuilder private var statusPage: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                heroHeader
+                MessageBanner(message: api.message, busy: api.busy)
+                deviceStatusCard
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("状态")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                RefreshButton { Task { await api.refresh() } }
+            }
+        }
+    }
+
+    @ViewBuilder private var micPage: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                MessageBanner(message: api.message, busy: api.busy)
+                micCard
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("音频监听")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                RefreshButton { Task { await api.refresh() } }
+            }
+        }
+    }
+
+    @ViewBuilder private var smsPage: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                MessageBanner(message: api.message, busy: api.busy)
+                smsCard
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("短信")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                RefreshButton { Task { await api.refresh() } }
+            }
+        }
+    }
+
+    @ViewBuilder private var toolsPage: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                MessageBanner(message: api.message, busy: api.busy)
+                voiceNotifyCard
+                deviceOpsCard
+                viewCard
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("工具")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                RefreshButton { Task { await api.refresh() } }
+            }
+        }
+    }
+
+    @ViewBuilder private var settingsPage: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                MessageBanner(message: api.message, busy: api.busy)
+                connectionCard
+                Text("手机遥控 · HTTPS / IPv6 · DDNS 域名远程访问")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.bottom, 8)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("设置")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                RefreshButton { Task { await api.refresh() } }
+            }
+        }
+    }
+
+    // MARK: - Cards
+
+    private var heroHeader: some View {
+        ZStack(alignment: .leading) {
+            LinearGradient(
+                colors: [Color.indigo, Color.purple, Color.blue],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "iphone.radiowaves.left.and.right")
+                            .font(.system(size: 30, weight: .semibold))
+                        Text("手机遥控")
+                            .font(.system(size: 27, weight: .bold))
+                    }
+                    Text("远程控制 · 环境监听")
+                        .font(.subheadline)
+                        .opacity(0.88)
+                }
+                Spacer()
+                VStack(spacing: 4) {
+                    Circle()
+                        .fill(api.status == nil ? Color.white.opacity(0.45) : Color.green)
+                        .frame(width: 13, height: 13)
+                        .shadow(color: .white.opacity(0.5), radius: 3)
+                    Text(api.status == nil ? "未连接" : "已连接")
+                        .font(.caption2)
+                }
+            }
+            .padding(20)
+            .foregroundColor(.white)
+        }
+        .frame(height: 120)
+        .clipShape(RoundedRectangle(cornerRadius: 20))
+        .shadow(color: .purple.opacity(0.28), radius: 14, y: 6)
+    }
+
+    @ViewBuilder private var connectionCard: some View {
+        Card(title: "连接设置", icon: "link.circle.fill", tint: .blue) {
+            FieldRow(icon: "server.rack", placeholder: "服务地址",
+                     text: $api.server, keyboard: .URL)
+            FieldRow(icon: "key.fill", placeholder: "访问密钥", text: $api.token)
+            HStack {
+                ActionButton(title: "刷新状态", icon: "arrow.clockwise", tint: .blue) {
+                    Task { await api.refresh() }
+                }
+                ActionButton(title: "恢复默认", icon: "arrow.counterclockwise", tint: .blue, filled: false) {
+                    api.resetToDefaults()
+                    Task { await api.refresh() }
+                }
+                Spacer()
+            }
+            Text("HTTPS 版：仅通过 DDNS 域名 phone.69622558.xyz 加密连接，需当前网络支持 IPv6")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+    }
+
+    @ViewBuilder private var deviceStatusCard: some View {
+        Card(title: "设备状态", icon: "iphone.circle.fill", tint: .purple) {
+            if let s = api.status {
+                StatusPill(title: "时间", value: s.time ?? "-")
+                StatusPill(title: "电池",
+                           value: "\(s.battery?.status ?? "-") \(s.battery?.percentage.map { "\($0)%" } ?? "")")
+                StatusPill(title: "充电", value: s.battery?.plugged ?? "-")
+                StatusPill(title: "WiFi", value: s.wifi?.ssid ?? "-")
+                StatusPill(title: "本机 IP", value: s.wifi?.ip ?? "-")
+                Divider()
+                StatusPill(title: "麦克风监听",
+                           value: s.mic == true ? "运行中" : "已停止", active: s.mic == true)
+                StatusPill(title: "短信转发",
+                           value: s.sms_forward == true ? "运行中" : "已停止",
+                           active: s.sms_forward == true)
+            } else {
+                Text("点右上角刷新按钮查看设备信息")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private var micCard: some View {
+        Card(title: "音频监听", icon: "mic.circle.fill", tint: .pink) {
+            HStack(spacing: 10) {
+                ActionButton(title: "开始监听", icon: "play.fill", tint: micGreen) {
+                    Task { await api.mic("/mic/start", label: "开始监听") }
+                }
+                ActionButton(title: "停止监听", icon: "stop.fill", tint: stopRed) {
+                    Task { await api.mic("/mic/stop", label: "停止监听") }
+                }
+                Spacer()
+            }
+            if let s = api.status {
+                HStack {
+                    Image(systemName: s.mic == true ? "waveform" : "waveform.slash")
+                        .foregroundColor(s.mic == true ? micGreen : .secondary)
+                    Text(s.mic == true ? "正在监听" : "已停止")
+                        .foregroundColor(s.mic == true ? micGreen : .secondary)
+                    Spacer()
+                }
+                .font(.subheadline.weight(.medium))
+            }
+            let micBase = api.server.replacingOccurrences(of: ":8081", with: ":8080")
+            let encodedToken = api.token.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? api.token
+            if let url = URL(string: micBase + "/" + encodedToken + "/") {
+                Link(destination: url) {
+                    HStack {
+                        Image(systemName: "safari.fill")
+                        Text("在 Safari 打开实时收听页")
+                        Spacer()
+                        Image(systemName: "arrow.up.right")
+                            .font(.caption)
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundColor(.accentColor)
+                    .padding(.vertical, 4)
+                }
+            }
+            Text("收听链接含访问密钥，请勿外传。点开始/停止后状态自动更新")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+    }
+
+    @ViewBuilder private var smsCard: some View {
+        Card(title: "短信", icon: "message.circle.fill", tint: .green) {
+            FieldRow(icon: "phone.fill", placeholder: "接收号码",
+                     text: $smsNumber, keyboard: .phonePad)
+            FieldRow(icon: "text.bubble.fill", placeholder: "短信内容", text: $smsText)
+            HStack(spacing: 10) {
+                ActionButton(title: "发送短信", icon: "paperplane.fill", tint: .green) {
+                    Task {
+                        await api.call("/sms", method: "POST",
+                                       body: ["number": smsNumber, "message": smsText], label: "短信")
+                    }
+                }
+                ActionButton(title: "最近短信", icon: "list.bullet", tint: .green, filled: false) {
+                    Task {
+                        await api.fetchList("/sms/list?limit=20", label: "短信")
+                        showSms = true
+                    }
+                }
+                Spacer()
+            }
+            Divider()
+            HStack {
+                Image(systemName: api.status?.sms_forward == true ? "arrowshape.turn.up.right.fill" : "arrowshape.turn.up.right")
+                    .foregroundColor(api.status?.sms_forward == true ? micGreen : .secondary)
+                Text("短信转发")
+                    .font(.subheadline.weight(.medium))
+                Text(api.status?.sms_forward == true ? "运行中" : "已停止")
+                    .font(.caption)
+                    .foregroundColor(api.status?.sms_forward == true ? micGreen : .secondary)
+                Spacer()
+            }
+            HStack(spacing: 10) {
+                ActionButton(title: "开始转发", icon: "play.fill", tint: micGreen) {
+                    Task { await api.smsForward("/smsforward/start", label: "开始转发") }
+                }
+                ActionButton(title: "停止转发", icon: "stop.fill", tint: stopRed) {
+                    Task { await api.smsForward("/smsforward/stop", label: "停止转发") }
+                }
+                Spacer()
+            }
+            Text("转发到 Telegram；列表条目显示手机收到时间")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+    }
+
+    @ViewBuilder private var voiceNotifyCard: some View {
+        Card(title: "语音与提醒", icon: "bell.circle.fill", tint: .orange) {
+            FieldRow(icon: "megaphone.fill", placeholder: "要播报的文字", text: $ttsText)
+            ActionButton(title: "手机语音播报", icon: "speaker.wave.2.fill", tint: .orange) {
+                Task { await api.call("/tts", method: "POST", body: ["text": ttsText], label: "播报") }
+            }
+            Divider()
+            FieldRow(icon: "bell.fill", placeholder: "通知标题", text: $notifyTitle)
+            FieldRow(icon: "doc.text.fill", placeholder: "通知内容", text: $notifyContent)
+            ActionButton(title: "发通知到手机", icon: "bell.badge.fill", tint: .orange, filled: false) {
+                Task {
+                    await api.call("/notify", method: "POST",
+                                   body: ["title": notifyTitle, "content": notifyContent], label: "通知")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var deviceOpsCard: some View {
+        Card(title: "设备操作", icon: "hand.raised.circle.fill", tint: .teal) {
+            LazyVGrid(columns: opColumns, spacing: 10) {
+                ActionButton(title: "拍照", icon: "camera.fill", tint: .teal, filled: false, expand: true) {
+                    Task { await api.call("/camera", method: "POST", label: "拍照") }
+                }
+                ActionButton(title: "手电开", icon: "flashlight.on.fill", tint: .yellow, filled: false, expand: true) {
+                    Task { await api.call("/torch", method: "POST", body: ["state": "on"], label: "手电筒") }
+                }
+                ActionButton(title: "手电关", icon: "flashlight.off.fill", tint: .gray, filled: false, expand: true) {
+                    Task { await api.call("/torch", method: "POST", body: ["state": "off"], label: "手电筒") }
+                }
+                ActionButton(title: "震动", icon: "iphone.radiowaves.left.and.right", tint: .teal, filled: false, expand: true) {
+                    Task { await api.call("/vibrate", method: "POST", body: ["ms": 500], label: "震动") }
+                }
+                ActionButton(title: "写剪贴板", icon: "doc.on.clipboard.fill", tint: .teal, filled: false, expand: true) {
+                    Task { await api.call("/clipboard", method: "POST", body: ["text": clipText], label: "剪贴板") }
+                }
+                ActionButton(title: "拨号", icon: "phone.fill", tint: .red, filled: false, expand: true) {
+                    Task { await api.call("/call", method: "POST", body: ["number": callNumber], label: "拨号") }
+                }
+            }
+            Divider()
+            FieldRow(icon: "clipboard.fill", placeholder: "写入剪贴板的文字", text: $clipText)
+            FieldRow(icon: "phone.arrow.up.right.fill", placeholder: "拨号号码",
+                     text: $callNumber, keyboard: .phonePad)
+        }
+    }
+
+    @ViewBuilder private var viewCard: some View {
+        Card(title: "查看", icon: "eye.circle.fill", tint: .indigo) {
+            ActionButton(title: "读取通知列表", icon: "bell.badge.fill", tint: .indigo, filled: false, expand: true) {
+                Task {
+                    await api.fetchList("/notifications", label: "通知")
+                    showNotif = true
+                }
+            }
+        }
     }
 }
