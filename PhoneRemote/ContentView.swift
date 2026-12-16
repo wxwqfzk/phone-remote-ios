@@ -54,13 +54,29 @@ class Api: ObservableObject {
     @Published var listContent: String = ""
     @Published var listItems: [ListEntry] = []
 
-    // Defaults: LAN IPv4 first (same WiFi, no IPv6/DDNS dependency), DDNS domain kept as fallback.
-    static let defaultServer = "http://192.168.1.165:8081"
+    // Pure IPv6 build: the only server is the DDNS domain, which has AAAA
+    // records only (no A record), so DNS resolution always yields IPv6 and
+    // every request travels over IPv6. No IPv4 address is used anywhere.
+    static let defaultServer = "http://phone.69622558.xyz:8081"
     static let defaultToken = "29dbe8d7ae3714112116d300e4dec268444c42c8ef69d823"
 
+    // One-time migration for the pure-IPv6 build: older installs persisted the
+    // IPv4 LAN address (192.168.1.165) and, since overwrite installs keep
+    // UserDefaults, would otherwise keep using IPv4. Force the AAAA-only domain
+    // once, so this version never connects over IPv4 regardless of stale data.
+    private static let ipv6MigrationKey = "migratedToIPv6Only_v1"
+
     init() {
-        let savedServer = UserDefaults.standard.string(forKey: "server") ?? ""
-        let savedToken = UserDefaults.standard.string(forKey: "token") ?? ""
+        let defaults = UserDefaults.standard
+        var savedServer = defaults.string(forKey: "server") ?? ""
+        let savedToken = defaults.string(forKey: "token") ?? ""
+        if !defaults.bool(forKey: Api.ipv6MigrationKey) {
+            // Always contain the IPv4 address in this build; keep the token so
+            // the user's key (if customised) is preserved.
+            defaults.set(Api.defaultServer, forKey: "server")
+            defaults.set(true, forKey: Api.ipv6MigrationKey)
+            savedServer = Api.defaultServer
+        }
         self.server = savedServer.isEmpty ? Api.defaultServer : savedServer
         self.token = savedToken.isEmpty ? Api.defaultToken : savedToken
     }
@@ -74,10 +90,9 @@ class Api: ObservableObject {
         message = "已恢复默认地址和密钥"
     }
 
-    // Candidate servers tried in order: current, known-good LAN, then DDNS.
-    // Whichever answers /status first is adopted as the active server.
+    // Pure IPv6: only the AAAA-only DDNS domain is ever tried. No IPv4 LAN
+    // fallback. Whichever answers /status first is adopted as the active server.
     private static let candidates = [
-        "http://192.168.1.165:8081",
         "http://phone.69622558.xyz:8081",
     ]
 
@@ -530,7 +545,7 @@ struct ContentView: View {
                             }
                             Spacer()
                         }
-                        Text("默认走局域网 192.168.1.165；外出可把地址改为 http://phone.69622558.xyz:8081")
+                        Text("纯 IPv6 版：仅通过 DDNS 域名 phone.69622558.xyz 连接，需当前网络支持 IPv6")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
